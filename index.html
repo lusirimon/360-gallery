@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Rimon Empire Art Hall</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { margin: 0; overflow: hidden; background: #0a0a0a; font-family: 'Georgia', serif; }
+        #canvas-container { width: 100vw; height: 100vh; cursor: move; }
+        .ui-overlay { pointer-events: none; z-index: 10; }
+        .interactive { pointer-events: auto; }
+        .modal { display: none; background: rgba(0,0,0,0.95); backdrop-filter: blur(15px); z-index: 100; }
+        .modal.active { display: flex; }
+        
+        @keyframes pulse-gold {
+            0% { transform: scale(1); box-shadow: 0 0 0 0 rgba(212, 175, 55, 0.7); }
+            70% { transform: scale(1.1); box-shadow: 0 0 0 10px rgba(212, 175, 55, 0); }
+            100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(212, 175, 55, 0); }
+        }
+        .hotspot-icon { 
+            animation: pulse-gold 3s infinite; 
+            z-index: 20; 
+            background: linear-gradient(135deg, #d4af37, #f9f295, #b8860b);
+            border: 2px solid #fff;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="canvas-container"></div>
+
+    <!-- UI Интерфейс -->
+    <div class="ui-overlay absolute inset-0 flex flex-col justify-between p-8 text-white">
+        <div class="flex justify-between items-start">
+            <div class="bg-black/70 p-6 rounded-sm border-l-4 border-[#d4af37] backdrop-blur-md">
+                <h1 class="text-3xl font-serif tracking-widest uppercase mb-1 text-[#d4af37]">Rimon Empire Hall</h1>
+                <p class="text-xs text-gray-400 italic tracking-widest">Виртуальный арт-променад • Беэр-Шева 2026</p>
+            </div>
+            <button onclick="window.location.reload()" class="interactive p-3 bg-white/5 hover:bg-[#d4af37]/20 rounded-full transition-all border border-[#d4af37]/50">
+                <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#d4af37" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+            </button>
+        </div>
+    </div>
+
+    <!-- Модальное окно: Описание работы -->
+    <div id="authorModal" class="modal fixed inset-0 items-center justify-center p-4">
+        <div class="bg-[#1a1a1a] text-[#f4f1ea] max-w-3xl w-full rounded-sm border border-[#d4af37]/30 overflow-hidden shadow-[0_0_100px_rgba(212,175,55,0.2)] flex flex-col md:flex-row">
+            <div class="md:w-1/2 bg-[#0a0a0a] p-10 flex flex-col justify-center items-center border-r border-[#d4af37]/20">
+                <div class="w-48 h-48 bg-gradient-to-b from-[#2c1e10] to-[#000] rounded-sm mb-6 flex items-center justify-center text-7xl shadow-2xl border border-[#d4af37]/40">🏺</div>
+                <h2 class="text-3xl font-serif mb-2 text-[#d4af37]" id="authorName">Шедевр</h2>
+                <span class="text-[10px] uppercase tracking-[0.3em] text-gray-500">Collection Impériale</span>
+            </div>
+            <div class="md:w-1/2 p-12 relative flex flex-col justify-between">
+                <button onclick="closeModals()" class="absolute top-6 right-6 text-[#d4af37] hover:text-white text-2xl transition-colors">✕</button>
+                <div class="space-y-6">
+                    <h3 class="text-xs uppercase font-bold text-[#d4af37] tracking-[0.2em]">Provenance</h3>
+                    <p class="text-lg leading-relaxed font-light italic" id="authorDesc">Эта работа олицетворяет бла-бла-бла классической формы и современной графики.</p>
+                    <div class="pt-8 border-t border-[#d4af37]/20 flex justify-between items-end">
+                        <div>
+                            <p class="text-[10px] uppercase text-gray-500 tracking-tighter">Estimation</p>
+                            <p class="text-3xl font-serif text-[#d4af37]">₪ 100500</p>
+                        </div>
+                        <button class="bg-[#d4af37] text-black px-10 py-4 rounded-sm font-bold uppercase text-xs tracking-widest hover:bg-white transition-all">Acquérir</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let scene, camera, renderer, hall;
+        let isUserInteracting = false;
+        let lon = 0, lat = 0;
+        let phi = 0, theta = 0;
+        let onPointerDownPointerX = 0, onPointerDownPointerY = 0;
+        let onPointerDownLon = 0, onPointerDownLat = 0;
+        let hotspots = [];
+
+        window.onload = () => {
+            init();
+            animate();
+        };
+
+        function createWallTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 2048; canvas.height = 1024;
+            const ctx = canvas.getContext('2d');
+            
+            // Фон - теплая слоновая кость
+            ctx.fillStyle = '#fdfbf7';
+            ctx.fillRect(0, 0, 2048, 1024);
+
+            // Лепнина и панели
+            ctx.strokeStyle = '#d4af37';
+            ctx.lineWidth = 2;
+
+            // Вертикальные филенки (панели)
+            const panelCount = 12;
+            const panelWidth = 2048 / panelCount;
+            
+            for(let i=0; i<panelCount; i++) {
+                const x = i * panelWidth;
+                
+                // Золотой кант панели
+                ctx.strokeRect(x + 20, 150, panelWidth - 40, 700);
+                
+                // Декоративные уголки (лепнина)
+                ctx.fillStyle = '#d4af37';
+                ctx.beginPath();
+                ctx.arc(x + panelWidth/2, 100, 15, 0, Math.PI * 2); // Медальон сверху
+                ctx.fill();
+
+                // Имитация пилястр
+                ctx.fillStyle = 'rgba(212, 175, 55, 0.1)';
+                ctx.fillRect(x, 0, 10, 1024);
+            }
+
+            // Плинтус и фриз
+            ctx.fillStyle = '#e5e5e5';
+            ctx.fillRect(0, 0, 2048, 150); // Верхний фриз
+            ctx.fillRect(0, 850, 2048, 174); // Нижний цоколь
+            
+            ctx.strokeStyle = 'rgba(0,0,0,0.1)';
+            ctx.beginPath(); ctx.moveTo(0, 150); ctx.lineTo(2048, 150); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(0, 850); ctx.lineTo(2048, 850); ctx.stroke();
+
+            return new THREE.CanvasTexture(canvas);
+        }
+
+        function createFloorTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 1024; canvas.height = 1024;
+            const ctx = canvas.getContext('2d');
+            
+            // Мрамор
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, 1024, 1024);
+            
+            // Прожилки мрамора
+            ctx.strokeStyle = 'rgba(0,0,0,0.05)';
+            for(let i=0; i<20; i++) {
+                ctx.beginPath();
+                ctx.moveTo(Math.random()*1024, 0);
+                ctx.bezierCurveTo(Math.random()*1024, 300, Math.random()*1024, 700, Math.random()*1024, 1024);
+                ctx.stroke();
+            }
+
+            // Центрическая розетка (Empire style)
+            ctx.strokeStyle = '#b8860b';
+            ctx.lineWidth = 5;
+            ctx.beginPath();
+            ctx.arc(512, 512, 400, 0, Math.PI*2);
+            ctx.stroke();
+            
+            // Плитка
+            ctx.strokeStyle = 'rgba(212,175,55,0.2)';
+            ctx.lineWidth = 1;
+            for(let i=0; i<10; i++) {
+                ctx.beginPath(); ctx.moveTo(i*102.4, 0); ctx.lineTo(i*102.4, 1024); ctx.stroke();
+                ctx.beginPath(); ctx.moveTo(0, i*102.4); ctx.lineTo(1024, i*102.4); ctx.stroke();
+            }
+
+            return new THREE.CanvasTexture(canvas);
+        }
+
+        function init() {
+            const container = document.getElementById('canvas-container');
+            
+            scene = new THREE.Scene();
+            // Уменьшаем FOV для уменьшения искажений тумбочек
+            camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+            
+            // Устанавливаем камеру в центр, на уровень глаз (1.6 метра)
+            camera.position.set(0, 1.6, 0);
+
+            // 1. Создаем КРУГЛЫЙ зал (Цилиндр)
+            const radius = 10;
+            const hallGeo = new THREE.CylinderGeometry(radius, radius, 8, 64, 1, true);
+            const wallTex = createWallTexture();
+            const hallMat = new THREE.MeshStandardMaterial({ 
+                map: wallTex, 
+                side: THREE.BackSide, 
+                roughness: 0.4 
+            });
+            hall = new THREE.Mesh(hallGeo, hallMat);
+            hall.position.y = 4; // Пол на y=0, потолок на y=8
+            scene.add(hall);
+
+            // 2. Пол и Потолок
+            const floorGeo = new THREE.CircleGeometry(radius, 64);
+            const floorMat = new THREE.MeshStandardMaterial({ map: createFloorTexture(), roughness: 0.1, metalness: 0.1 });
+            const floor = new THREE.Mesh(floorGeo, floorMat);
+            floor.rotation.x = -Math.PI / 2;
+            floor.position.y = 0;
+            scene.add(floor);
+
+            const ceilMat = new THREE.MeshStandardMaterial({ color: '#ffffff' });
+            const ceil = new THREE.Mesh(floorGeo, ceilMat);
+            ceil.rotation.x = Math.PI / 2;
+            ceil.position.y = 8;
+            scene.add(ceil);
+
+            // 3. Освещение
+            const ambient = new THREE.AmbientLight(0xffffff, 0.7);
+            scene.add(ambient);
+            
+            const chandelier = new THREE.PointLight(0xfff0dd, 1, 20);
+            chandelier.position.set(0, 7, 0);
+            scene.add(chandelier);
+
+            // 4. Расставляем объекты "ЛИЦОМ К ЛИЦУ"
+            // Высота тумбы 1.1 + высота горшка 0.4 = 1.5 (камера на 1.6 смотрит чуть сверху на центр горшка)
+            createExhibitionObject(5, 0, 1.1, "Бочарик", "🔄");
+            createExhibitionObject(-5, 2, 1.1, "Черепаха", "ℹ️");
+            createExhibitionObject(2, -6, 1.1, "Горшочек-мешочек", "🔄");
+            createExhibitionObject(-3, -5, 1.1, "Римончик", "ℹ️");
+
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setPixelRatio(window.devicePixelRatio);
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            container.appendChild(renderer.domElement);
+
+            document.addEventListener('mousedown', onMouseDown);
+            document.addEventListener('mousemove', onMouseMove);
+            document.addEventListener('mouseup', onMouseUp);
+            window.addEventListener('resize', onWindowResize);
+        }
+
+        function createExhibitionObject(x, z, h, title, icon) {
+            // Классическая мраморная тумба
+            const pedestalGeo = new THREE.CylinderGeometry(0.4, 0.45, h, 32);
+            const pedestalMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.2 });
+            const pedestal = new THREE.Mesh(pedestalGeo, pedestalMat);
+            pedestal.position.set(x, h/2, z);
+            scene.add(pedestal);
+
+            // Золотой ободок тумбы
+            const ringGeo = new THREE.TorusGeometry(0.42, 0.02, 16, 32);
+            const ringMat = new THREE.MeshStandardMaterial({ color: '#d4af37', metalness: 1, roughness: 0.1 });
+            const ring = new THREE.Mesh(ringGeo, ringMat);
+            ring.rotation.x = Math.PI/2;
+            ring.position.set(x, h, z);
+            scene.add(ring);
+
+            // Горшочек
+            const potGeo = new THREE.SphereGeometry(0.3, 16, 16);
+            potGeo.scale(1, 1.2, 1);
+            const potMat = new THREE.MeshStandardMaterial({ color: '#3d2b1f', roughness: 0.5 });
+            const pot = new THREE.Mesh(potGeo, potMat);
+            pot.position.set(x, h + 0.35, z);
+            scene.add(pot);
+
+            // Хотспот на уровне "лица" горшочка
+            const el = document.createElement('div');
+            el.className = 'hotspot-icon absolute w-12 h-12 rounded-full flex items-center justify-center cursor-pointer pointer-events-auto hover:brightness-125 transition-all shadow-2xl text-black font-bold';
+            el.innerHTML = icon;
+            el.onclick = (e) => {
+                e.stopPropagation();
+                document.getElementById('authorName').innerText = title;
+                document.getElementById('authorModal').classList.add('active');
+            };
+            document.body.appendChild(el);
+
+            hotspots.push({ position: new THREE.Vector3(x, h + 0.5, z), element: el });
+        }
+
+        function updateHotspots() {
+            hotspots.forEach(h => {
+                const vector = h.position.clone();
+                vector.project(camera);
+                if (vector.z < 1) {
+                    const x = (vector.x * 0.5 + 0.5) * window.innerWidth;
+                    const y = (vector.y * -0.5 + 0.5) * window.innerHeight;
+                    h.element.style.display = 'flex';
+                    h.element.style.left = `${x - 24}px`;
+                    h.element.style.top = `${y - 24}px`;
+                } else {
+                    h.element.style.display = 'none';
+                }
+            });
+        }
+
+        function closeModals() {
+            document.querySelectorAll('.modal').forEach(m => m.classList.remove('active'));
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function onMouseDown(e) {
+            isUserInteracting = true;
+            onPointerDownPointerX = e.clientX;
+            onPointerDownPointerY = e.clientY;
+            onPointerDownLon = lon;
+            onPointerDownLat = lat;
+        }
+
+        function onMouseMove(e) {
+            if (isUserInteracting) {
+                lon = (onPointerDownPointerX - e.clientX) * 0.1 + onPointerDownLon;
+                lat = (e.clientY - onPointerDownPointerY) * 0.1 + onPointerDownLat;
+            }
+        }
+
+        function onMouseUp() { isUserInteracting = false; }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            lat = Math.max(-85, Math.min(85, lat));
+            phi = THREE.MathUtils.degToRad(90 - lat);
+            theta = THREE.MathUtils.degToRad(lon);
+
+            // Камера смотрит из центра (0, 1.6, 0) наружу
+            const lookX = camera.position.x + Math.sin(phi) * Math.cos(theta);
+            const lookY = camera.position.y + Math.cos(phi);
+            const lookZ = camera.position.z + Math.sin(phi) * Math.sin(theta);
+
+            camera.lookAt(lookX, lookY, lookZ);
+            renderer.render(scene, camera);
+            updateHotspots();
+        }
+    </script>
+</body>
+</html>
